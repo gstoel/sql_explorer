@@ -207,8 +207,30 @@ class _Builder:
                 alias_columns[alias] = set(columns or [])
 
         # --- Joins ---
+        # current_source tracks, per alias, which node now represents its columns
+        # for anything downstream: initially each alias's own scan node (bare column
+        # names), then -- once a join merges it in -- that join's join_output card
+        # (alias-prefixed labels, since a join_output can hold same-named columns
+        # from multiple sources). Everything downstream (the next join's ON clause,
+        # WHERE, GROUP BY, HAVING, SELECT, ORDER BY, DISTINCT ON) links from whatever
+        # current_source says right now, so the join_output becomes a real hop in
+        # the lineage graph rather than a dead-end overlay.
+        current_source: dict[str, str] = dict(scan_node_id)
+
+        def link_source(alias: str, col: str) -> tuple[str, str | None]:
+            scan_id = scan_node_id.get(alias)
+            if scan_id is not None:
+                used = scan_node_obj[scan_id]["meta"].setdefault("used_columns", [])
+                if col not in used:
+                    used.append(col)
+            node_id = current_source.get(alias, scan_id)
+            if node_id == scan_id:
+                return node_id, col
+            return node_id, f"{alias}.{col}"
+
         if base_alias and base_alias in scan_node_id:
             accum = scan_node_id[base_alias]
+        joined_aliases = [base_alias] if base_alias and base_alias in scan_node_id else []
         for k, j in enumerate(joins):
             join_id = f"{sid}:join:{k}"
             rhs_alias = j.alias_or_name
@@ -237,7 +259,6 @@ class _Builder:
             rhs_node = scan_node_id.get(rhs_alias)
             if rhs_node is not None:
                 self.add_edge(rhs_node, join_id, "join_source")
-            accum = join_id
 
             for eq in (on_expr.find_all(exp.EQ) if on_expr is not None else []):
                 left, right = eq.this, eq.expression
@@ -245,16 +266,69 @@ class _Builder:
                     la, lc = left.table, left.name
                     ra, rc = right.table, right.name
                     if la in alias_columns and lc in alias_columns[la] and ra in alias_columns and rc in alias_columns[ra]:
-                        self.add_column_link(scan_node_id[la], lc, scan_node_id[ra], rc, "join_key")
+                        a_id, a_col = link_source(la, lc)
+                        b_id, b_col = link_source(ra, rc)
+                        self.add_column_link(a_id, a_col, b_id, b_col, "join_key")
                         scan_node_obj[scan_node_id[la]]["meta"]["join_key_columns"].append(lc)
                         scan_node_obj[scan_node_id[ra]]["meta"]["join_key_columns"].append(rc)
             for name in using_names or []:
                 if base_alias in alias_columns and name in alias_columns.get(base_alias, ()) and rhs_alias in alias_columns and name in alias_columns.get(rhs_alias, ()):
-                    self.add_column_link(scan_node_id[base_alias], name, scan_node_id[rhs_alias], name, "join_key")
+                    a_id, a_col = link_source(base_alias, name)
+                    b_id, b_col = link_source(rhs_alias, name)
+                    self.add_column_link(a_id, a_col, b_id, b_col, "join_key")
                     scan_node_obj[scan_node_id[base_alias]]["meta"]["join_key_columns"].append(name)
                     scan_node_obj[scan_node_id[rhs_alias]]["meta"]["join_key_columns"].append(name)
             for alias, col in self._col_refs(on_expr, alias_columns):
-                self.add_column_link(scan_node_id[alias], col, join_id, None, "join_ref")
+                src_id, src_col = link_source(alias, col)
+                self.add_column_link(src_id, src_col, join_id, None, "join_ref")
+
+            # --- Join output (the merged-columns card feeding whatever reads this
+            # join next: the following join, or the first downstream operator) ---
+            joined_aliases.append(rhs_alias)
+            join_output_id = f"{sid}:join_output:{k}"
+            virtual_columns: list[str] = []
+            virtual_types: dict[str, str] = {}
+            virtual_join_keys: list[str] = []
+            source_map: dict[str, dict] = {}
+            for a in joined_aliases:
+                src_node = scan_node_obj.get(scan_node_id.get(a))
+                if src_node is None:
+                    continue
+                for c in src_node["meta"].get("columns") or []:
+                    label = f"{a}.{c}"
+                    virtual_columns.append(label)
+                    source_map[label] = {"node_id": src_node["id"], "column": c}
+                    col_types = src_node["meta"].get("column_types")
+                    if col_types and c in col_types:
+                        virtual_types[label] = col_types[c]
+                    if c in src_node["meta"].get("join_key_columns", []):
+                        virtual_join_keys.append(label)
+            self.add_node(
+                {
+                    "id": join_output_id,
+                    "scope_id": sid,
+                    "parent": container_id,
+                    "type": "join_output",
+                    "label": "Join Output",
+                    "detail": "",
+                    "row_reducing": False,
+                    "column_reducing": False,
+                    "meta": {
+                        "columns": virtual_columns,
+                        "column_types": virtual_types,
+                        "join_key_columns": virtual_join_keys,
+                        "source_map": source_map,
+                        "aliases": list(joined_aliases),
+                    },
+                }
+            )
+            self.add_edge(join_id, join_output_id, "pipeline")
+            for label in virtual_columns:
+                src = source_map[label]
+                self.add_column_link(src["node_id"], src["column"], join_output_id, label, "scope_identity")
+            for a in joined_aliases:
+                current_source[a] = join_output_id
+            accum = join_output_id
 
         # --- Filter (WHERE) ---
         where = sel.args.get("where")
@@ -262,7 +336,8 @@ class _Builder:
             predicate_sql = where.this.sql(dialect=self.dialect)
             stage(f"{sid}:filter", "filter", "WHERE", predicate_sql, True, False, {"predicate_sql": predicate_sql})
             for alias, col in self._col_refs(where.this, alias_columns):
-                self.add_column_link(scan_node_id[alias], col, f"{sid}:filter", None, "filter_ref")
+                src_id, src_col = link_source(alias, col)
+                self.add_column_link(src_id, src_col, f"{sid}:filter", None, "filter_ref")
 
         # --- Aggregate (GROUP BY) ---
         group = sel.args.get("group")
@@ -271,7 +346,8 @@ class _Builder:
             stage(f"{sid}:aggregate", "aggregate", "GROUP BY", ", ".join(group_keys), True, False, {"group_by": group_keys})
             for e in group.expressions:
                 for alias, col in self._col_refs(e, alias_columns):
-                    self.add_column_link(scan_node_id[alias], col, f"{sid}:aggregate", None, "group_ref")
+                    src_id, src_col = link_source(alias, col)
+                    self.add_column_link(src_id, src_col, f"{sid}:aggregate", None, "group_ref")
 
         # --- Having ---
         having = sel.args.get("having")
@@ -279,7 +355,8 @@ class _Builder:
             predicate_sql = having.this.sql(dialect=self.dialect)
             stage(f"{sid}:having", "having", "HAVING", predicate_sql, True, False, {"predicate_sql": predicate_sql})
             for alias, col in self._col_refs(having.this, alias_columns):
-                self.add_column_link(scan_node_id[alias], col, f"{sid}:having", None, "having_ref")
+                src_id, src_col = link_source(alias, col)
+                self.add_column_link(src_id, src_col, f"{sid}:having", None, "having_ref")
 
         # --- Project (SELECT list) ---
         kept_columns = list(sel.named_selects)
@@ -302,7 +379,8 @@ class _Builder:
         )
         for out_name, expr in zip(kept_columns, sel.expressions):
             for alias, col in self._col_refs(expr, alias_columns):
-                self.add_column_link(scan_node_id[alias], col, f"{sid}:project", out_name, "expr_ref")
+                src_id, src_col = link_source(alias, col)
+                self.add_column_link(src_id, src_col, f"{sid}:project", out_name, "expr_ref")
 
         # --- Distinct ---
         distinct = sel.args.get("distinct")
@@ -313,7 +391,8 @@ class _Builder:
             if distinct_on:
                 for e in distinct_on.expressions:
                     for alias, col in self._col_refs(e, alias_columns):
-                        self.add_column_link(scan_node_id[alias], col, f"{sid}:distinct", None, "distinct_ref")
+                        src_id, src_col = link_source(alias, col)
+                        self.add_column_link(src_id, src_col, f"{sid}:distinct", None, "distinct_ref")
 
         # --- Sort (ORDER BY) ---
         order = sel.args.get("order")
@@ -322,7 +401,8 @@ class _Builder:
             stage(f"{sid}:sort", "sort", "ORDER BY", ", ".join(k["expr"] for k in keys), False, False, {"keys": keys})
             for o in order.expressions:
                 for alias, col in self._col_refs(o.this, alias_columns):
-                    self.add_column_link(scan_node_id[alias], col, f"{sid}:sort", None, "sort_ref")
+                    src_id, src_col = link_source(alias, col)
+                    self.add_column_link(src_id, src_col, f"{sid}:sort", None, "sort_ref")
 
         # --- Limit/Offset ---
         limit = sel.args.get("limit")
@@ -334,7 +414,7 @@ class _Builder:
 
         # --- Output ---
         output_id = f"{sid}:output"
-        stage(output_id, "output", _with_columns("Output", kept_columns), "", False, False, {"columns": kept_columns})
+        stage(output_id, "output", "Output", "", False, False, {"columns": kept_columns})
         return output_id
 
     def _col_refs(self, expr: exp.Expression | None, alias_columns: dict[str, set[str]]) -> list[tuple[str, str]]:
@@ -396,7 +476,7 @@ class _Builder:
                 "scope_id": sid,
                 "parent": container_id,
                 "type": "output",
-                "label": _with_columns("Output", output_columns),
+                "label": "Output",
                 "detail": "",
                 "row_reducing": False,
                 "column_reducing": False,

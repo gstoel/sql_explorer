@@ -1,9 +1,10 @@
-import json
 from pathlib import Path
 
 import pytest
 
-SCHEMA = json.loads((Path(__file__).parent.parent / "schema.json").read_text())
+from sql_analysis.schema_loader import load_schema_json
+
+SCHEMA = load_schema_json(Path(__file__).parent.parent / "schema.json")
 
 WHERE_GROUP_SQL = """
 SELECT constructorId, COUNT(*) AS num_results, SUM(points) AS total_points

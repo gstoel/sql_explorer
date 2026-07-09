@@ -29,26 +29,16 @@
           <div class="banner banner-warning">{{ w }}</div>
         {% endfor %}
 
-        {% if r.advice %}
-          <div class="advice-panel">
-            {% for tip in r.advice %}
-              <div class="advice-tip advice-{{ tip.severity }}{% if tip.node_ids %} advice-clickable{% endif %}"
-                   {% if tip.node_ids %}data-node-ids='{{ tip.node_ids | tojson }}'{% endif %}>
-                {{ tip.message }}
-              </div>
-            {% endfor %}
-          </div>
-        {% endif %}
-
         {% if r.statement_type == "select" %}
           <div class="graph-toolbar">
             <label class="toggle">
               <input type="checkbox" class="lineage-toggle" checked>
               Show column lineage
             </label>
-            <label class="toggle" title="When on, every join's combined output columns are shown permanently as their own table. When off, click a join to show/hide it on demand.">
-              <input type="checkbox" class="join-outputs-toggle">
-              Show join outputs
+            <label class="toggle">
+              Columns:
+              <button type="button" class="btn-small expand-all-btn">Expand all</button>
+              <button type="button" class="btn-small collapse-all-btn">Collapse all</button>
             </label>
             <label class="toggle">
               View:
@@ -68,54 +58,53 @@
               </select>
             </label>
           </div>
-          <div class="graph-toolbar">
-            <div class="legend">
-              <span class="legend-item" title="This operation can reduce the number of rows: WHERE, GROUP BY, HAVING, DISTINCT, LIMIT, or a deduplicating set operation."><span class="legend-swatch legend-row-reducing"></span>Row-reducing</span>
-              <span class="legend-item" title="This SELECT narrows the columns compared to what's available from its sources."><span class="legend-swatch legend-column-reducing"></span>Column-reducing</span>
-              <span class="legend-item" title="Combines rows from two sources based on a condition."><span class="legend-swatch legend-join"></span>Join</span>
-              <span class="legend-item" title="A table, CTE, or subquery being read from."><span class="legend-swatch legend-scan"></span>Scan</span>
-              <span class="legend-item" title="This column is used as a join condition key.">⚯ join key</span>
-            </div>
-          </div>
-          <div class="graph-toolbar">
-            <div class="legend">
-              <span class="legend-item" title="The main left-to-right data flow between steps."><span class="legend-line legend-line-pipeline"></span>Pipeline flow</span>
-              <span class="legend-item" title="A source feeding into a join."><span class="legend-line legend-line-join-source"></span>Join input</span>
-              <span class="legend-item" title="Connects a CTE or subquery's result to where it's used."><span class="legend-line legend-line-scope"></span>CTE / subquery link</span>
-              <span class="legend-item" title="Traces an output column back to the source column(s) it's computed from."><span class="legend-line legend-line-lineage"></span>Column lineage</span>
-            </div>
-          </div>
-          <div class="graph-toolbar">
-            <div class="legend">
-              <span class="legend-item" title="The column, table, or operator you clicked."><span class="legend-swatch legend-hl-origin"></span>Selected</span>
-              <span class="legend-item" title="Columns, tables, or expressions that feed into the selected item's value. Further hops away are shown in a darker shade."><span class="legend-swatch legend-hl-upstream"></span>Sources (feeds into it)</span>
-              <span class="legend-item" title="Columns, tables, or operations that read or depend on the selected item. Further hops away are shown in a darker shade."><span class="legend-swatch legend-hl-downstream"></span>Used by</span>
-              <span class="legend-item" title="The column(s) this one is equality-joined against."><span class="legend-swatch legend-hl-related"></span>Join partner</span>
-            </div>
-          </div>
           <p class="hint">Click a column, table, or operator shape to highlight everything that feeds into it or uses it &mdash; both in the graph and in the SQL below.</p>
           <div class="graph-layout">
             <div class="side-panel input-tables-panel">
               <div class="side-panel-label">Input tables</div>
-              <div class="side-panel-list">
-                {% for t in r.input_tables %}
-                  <div class="side-panel-row" data-table="{{ t.table }}">{{ t.table }}{% if t.aliases|length > 1 or t.aliases[0] != t.table %} ({{ t.aliases | join(", ") }}){% endif %}</div>
-                {% endfor %}
+              <div class="side-panel-list table-list"></div>
+            </div>
+            <div class="graph-canvas-wrap">
+              <div class="cy-container" data-index="{{ r.index }}"></div>
+              <div class="legend-overlay">
+                <button type="button" class="btn-small legend-toggle-btn">Legend</button>
+                <div class="legend-popover hidden">
+                  <div class="legend">
+                    <span class="legend-item" title="This operation can reduce the number of rows: WHERE, GROUP BY, HAVING, DISTINCT, LIMIT, or a deduplicating set operation."><span class="legend-swatch legend-row-reducing"></span>Row-reducing</span>
+                    <span class="legend-item" title="This SELECT narrows the columns compared to what's available from its sources."><span class="legend-swatch legend-column-reducing"></span>Column-reducing</span>
+                    <span class="legend-item" title="Combines rows from two sources based on a condition."><span class="legend-swatch legend-join"></span>Join</span>
+                    <span class="legend-item" title="A table, CTE, or subquery being read from."><span class="legend-swatch legend-scan"></span>Scan</span>
+                    <span class="legend-item" title="This column is used as a join condition key.">⚯ join key</span>
+                  </div>
+                  <div class="legend">
+                    <span class="legend-item" title="The main left-to-right data flow between steps."><span class="legend-line legend-line-pipeline"></span>Pipeline flow</span>
+                    <span class="legend-item" title="A source feeding into a join."><span class="legend-line legend-line-join-source"></span>Join input</span>
+                    <span class="legend-item" title="Connects a CTE or subquery's result to where it's used."><span class="legend-line legend-line-scope"></span>CTE / subquery link</span>
+                    <span class="legend-item" title="Traces an output column back to the source column(s) it's computed from."><span class="legend-line legend-line-lineage"></span>Column lineage</span>
+                  </div>
+                  <div class="legend">
+                    <span class="legend-item" title="The column, table, or operator you clicked."><span class="legend-swatch legend-hl-origin"></span>Selected</span>
+                    <span class="legend-item" title="Columns, tables, or expressions that feed into the selected item's value. Further hops away are shown in a darker shade."><span class="legend-swatch legend-hl-upstream"></span>Sources (feeds into it)</span>
+                    <span class="legend-item" title="Columns, tables, or operations that read or depend on the selected item. Further hops away are shown in a darker shade."><span class="legend-swatch legend-hl-downstream"></span>Used by</span>
+                    <span class="legend-item" title="The column(s) this one is equality-joined against."><span class="legend-swatch legend-hl-related"></span>Join partner</span>
+                  </div>
+                </div>
               </div>
             </div>
-            <div class="cy-container" data-index="{{ r.index }}"></div>
             <div class="side-panel output-panel">
-              <div class="side-panel-label">Output columns</div>
-              <div class="side-panel-list">
-                {% for col in r.output_columns %}
-                  <div class="side-panel-row" data-column="{{ col }}">{{ col }}</div>
-                {% endfor %}
-              </div>
+              <div class="side-panel-label">Output</div>
+              <div class="side-panel-list table-list"></div>
             </div>
           </div>
-          <div class="sql-panel-full" data-root-project="{{ r.root_project_node_id }}">
-            <div class="sql-panel-label">SQL</div>
-            <pre class="sql-display" data-index="{{ r.index }}">{{ r.sql_display }}</pre>
+          <div class="sql-row">
+            <div class="sql-panel-full" data-root-project="{{ r.root_project_node_id }}">
+              <div class="sql-panel-label">SQL</div>
+              <pre class="sql-display" data-index="{{ r.index }}">{{ r.sql_display }}</pre>
+            </div>
+            <div class="side-panel node-detail-panel hidden">
+              <div class="side-panel-label">Details</div>
+              <div class="node-detail-body side-panel-list"></div>
+            </div>
           </div>
         {% else %}
           <div class="placeholder-card">
@@ -123,6 +112,17 @@
               {% if r.statement_type == "ddl_placeholder" %}Not a SELECT-shaped statement{% else %}Could not be analyzed{% endif %}
             </p>
             <pre>{{ r.sql }}</pre>
+          </div>
+        {% endif %}
+
+        {% if r.advice %}
+          <div class="advice-panel">
+            {% for tip in r.advice %}
+              <div class="advice-tip advice-{{ tip.severity }}{% if tip.node_ids %} advice-clickable{% endif %}"
+                   {% if tip.node_ids %}data-node-ids='{{ tip.node_ids | tojson }}'{% endif %}>
+                {{ tip.message }}
+              </div>
+            {% endfor %}
           </div>
         {% endif %}
       </div>

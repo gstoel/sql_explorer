@@ -11,7 +11,7 @@
   var HEADER_H = 26;
   var CARD_WIDTH = 240;
   var CARD_PAD_BOTTOM = 6;
-  var CARD_TYPES = { scan_table: 1, scan_cte: 1, scan_subquery: 1, project: 1 };
+  var CARD_TYPES = { scan_table: 1, scan_cte: 1, scan_subquery: 1, project: 1, output: 1, join_output: 1 };
   var COLLAPSIBLE_PRE = ["filter", "aggregate", "having"];
   var COLLAPSIBLE_POST = ["distinct", "sort", "limit"];
   var TYPE_ICON = { join: "⋈", filter: "▽", having: "Σ▽", aggregate: "Σ", distinct: "✦", sort: "⇅", limit: "✂", output: "✓" };
@@ -74,6 +74,7 @@
 
   function cardHeader(n) {
     if (n.type === "join_output") return "Join Output";
+    if (n.type === "output") return "Output";
     if (n.type === "project") return "SELECT";
     if (n.type === "scan_cte" || n.type === "scan_subquery") {
       var cn = n.meta.cte_name;
@@ -92,16 +93,19 @@
 
   function cardHeaderColor(n) {
     if (n.type === "join_output") return "#7c4fd4";
+    if (n.type === "output") return "#1f8a4d";
     if (n.type === "project") return n.column_reducing ? "#d1495b" : "#7c4fd4";
     return "#2f8fd1";
   }
 
-  function computeCardLayout(n) {
-    var columns = cardColumns(n);
+  // collapsed cards render as just their header bar, with no column rows
+  // (and therefore nothing for row hit-testing to find on click).
+  function computeCardLayout(n, collapsed) {
+    var columns = collapsed ? [] : cardColumns(n);
     var rows = columns.map(function (col, i) {
       return { col: col, y: HEADER_H + i * ROW_H, h: ROW_H };
     });
-    var height = HEADER_H + Math.max(columns.length, 1) * ROW_H + CARD_PAD_BOTTOM;
+    var height = collapsed ? HEADER_H + CARD_PAD_BOTTOM : HEADER_H + Math.max(columns.length, 1) * ROW_H + CARD_PAD_BOTTOM;
     return { width: CARD_WIDTH, height: height, header: cardHeader(n), rows: rows };
   }
 
@@ -268,7 +272,7 @@
     },
     {
       selector:
-        "node[type = 'scan_table'], node[type = 'scan_cte'], node[type = 'scan_subquery'], node[type = 'project'], node[type = 'join_output']",
+        "node[type = 'scan_table'], node[type = 'scan_cte'], node[type = 'scan_subquery'], node[type = 'project'], node[type = 'join_output'], node[type = 'output']",
       style: {
         shape: "rectangle",
         "background-image": "data(cardImage)",
@@ -350,19 +354,6 @@
       },
     },
     {
-      selector: "node[type = 'output']",
-      style: {
-        shape: "ellipse",
-        "background-fill": "radial-gradient",
-        "background-gradient-stop-colors": "#a3ffb4 #6de885",
-        "background-gradient-stop-positions": "0% 100%",
-        "border-width": 2,
-        "border-color": "#bdffca",
-        color: "#0c3315",
-        "font-weight": 700,
-      },
-    },
-    {
       selector: "edge",
       style: {
         width: 2,
@@ -391,10 +382,6 @@
     {
       selector: "edge[type = 'join_source']",
       style: { "line-color": "#57565e", "target-arrow-color": "#57565e" },
-    },
-    {
-      selector: "edge[type = 'join_output_link']",
-      style: { "line-style": "dashed", "line-color": "#8b70e6", "target-arrow-color": "#8b70e6", opacity: 0.7 },
     },
     {
       selector: "edge[type = 'lineage']",
@@ -439,26 +426,54 @@
   var currentCy = null;
   var currentColumnLinks = [];
   var currentNodesByType = {};
-  var currentStructuralEdges = [];
   var activeHighlight = null;
   var viewMode = "detailed";
   var currentSqlEl = null;
   var currentSqlText = "";
   var highlightDepth = null; // null = unlimited
-  var showAllJoinOutputs = false;
-  // tracks which join's virtual output card is open, independent of activeHighlight
-  // (which changes as the user clicks columns inside the card) -- so re-clicking the
-  // same join always closes it, even after exploring a few columns in between.
-  var activeJoinNodeId = null;
+
+  // Column rows are collapsed by default. userExpandedState[id] = explicitly
+  // toggled open via a header click (or Expand all), and persists across
+  // highlight changes. lineageForcedExpand[id] = auto-opened because the active
+  // highlight touches one of its columns -- transient, reset by clearHighlight.
+  var userExpandedState = {};
+  var lineageForcedExpand = {};
+
+  // Input-tables / output side-panel entries share the same collapsible-card
+  // representation. tableEntryExpanded[key] persists like userExpandedState.
+  // tableEntryActiveAlias[key] is which alias's columns a multi-alias (self-join)
+  // entry is currently filtered to.
+  var tableEntryExpanded = {};
+  var tableEntryActiveAlias = {};
+
+  function isCollapsed(id) {
+    return !(userExpandedState[id] || lineageForcedExpand[id]);
+  }
+
+  // Rebuilds a card node's image/size in place, respecting its current
+  // collapsed/expanded state.
+  function renderCardNode(cyNode, srcNode, highlightedCols) {
+    var collapsed = isCollapsed(cyNode.id());
+    var layout = computeCardLayout(srcNode, collapsed);
+    cyNode.data("cardWidth", layout.width);
+    cyNode.data("cardHeight", layout.height);
+    cyNode.data("cardImage", buildCardSvg(srcNode, layout, collapsed ? null : highlightedCols || null));
+    cyNode.data("rowLayout", layout.rows);
+  }
 
   function detailPanelFor(container) {
-    var panel = container.parentElement.querySelector(".node-detail-panel");
+    var pane = container.closest(".tab-pane") || container.parentElement;
+    var panel = pane.querySelector(".node-detail-panel");
     if (!panel) {
       panel = document.createElement("div");
       panel.className = "node-detail-panel hidden";
       container.parentElement.appendChild(panel);
     }
     return panel;
+  }
+
+  function detailBodyFor(panel) {
+    return panel.querySelector(".node-detail-body") || panel;
   }
 
   function escapeHtml(str) {
@@ -474,11 +489,13 @@
     var container = document.querySelector('.cy-container[data-index="' + index + '"]');
     if (!container) return;
 
+    userExpandedState = {};
+    lineageForcedExpand = {};
+    tableEntryExpanded = {};
+    tableEntryActiveAlias = {};
+
     var graph = viewMode === "simplified" ? simplifyGraph(result.graph) : result.graph;
     currentColumnLinks = result.graph.column_links || [];
-    currentStructuralEdges = result.graph.edges.filter(function (e) {
-      return e.type === "pipeline" || e.type === "join_source" || e.type === "scope_link";
-    });
     currentSqlEl = document.querySelector('.sql-display[data-index="' + index + '"]');
     currentSqlText = result.sql_display || "";
     if (currentSqlEl) currentSqlEl.textContent = currentSqlText;
@@ -502,7 +519,7 @@
         parent: n.parent || undefined,
       };
       if (CARD_TYPES[n.type]) {
-        var layout = computeCardLayout(n);
+        var layout = computeCardLayout(n, isCollapsed(n.id));
         data.cardWidth = layout.width;
         data.cardHeight = layout.height;
         data.cardImage = buildCardSvg(n, layout, null);
@@ -547,34 +564,26 @@
       if (d.type === "scope_container") return;
 
       if (d.rowLayout) {
-        var pos = node.position();
-        var topY = pos.y - d.cardHeight / 2;
-        var relY = evt.position.y - topY;
         var clickedCol = null;
-        for (var i = 0; i < d.rowLayout.length; i++) {
-          var row = d.rowLayout[i];
-          if (relY >= row.y && relY < row.y + row.h) {
-            clickedCol = row.col;
-            break;
+        if (d.rowLayout.length) {
+          var pos = node.position();
+          var topY = pos.y - d.cardHeight / 2;
+          var relY = evt.position.y - topY;
+          for (var i = 0; i < d.rowLayout.length; i++) {
+            var row = d.rowLayout[i];
+            if (relY >= row.y && relY < row.y + row.h) {
+              clickedCol = row.col;
+              break;
+            }
           }
         }
         if (clickedCol) {
-          if (d.type === "join_output") {
-            var mapped = (d.sourceMap || {})[clickedCol];
-            if (mapped) toggleColumnHighlight(mapped.nodeId, mapped.column, panel);
-            return;
-          }
           toggleColumnHighlight(d.id, clickedCol, panel);
           return;
         }
-        clearHighlight(panel);
-        renderSqlHighlight(sqlSnippetsFor(d.id, null));
-        showNodePanel(panel, d.label.split("\n")[0], d.detail, d.meta);
-        return;
-      }
-
-      if (d.type === "join" && !showAllJoinOutputs) {
-        toggleJoinOutputView(d.id, panel);
+        // header click, or a collapsed card with no rows to hit-test
+        userExpandedState[d.id] = !userExpandedState[d.id];
+        toggleColumnHighlight(d.id, null, panel);
         return;
       }
 
@@ -583,7 +592,6 @@
     currentCy.on("tap", function (evt) {
       if (evt.target === currentCy) {
         clearHighlight(panel);
-        removeJoinView();
         panel.classList.add("hidden");
       }
     });
@@ -596,24 +604,35 @@
       };
     }
 
-    var joinOutputsToggle = document.querySelector('.tab-pane[data-index="' + index + '"] .join-outputs-toggle');
-    if (joinOutputsToggle) {
-      joinOutputsToggle.checked = showAllJoinOutputs;
-      if (showAllJoinOutputs) addAllJoinOutputCards();
-      joinOutputsToggle.onchange = function () {
-        showAllJoinOutputs = joinOutputsToggle.checked;
-        clearHighlight(panel);
-        removeJoinView();
-        panel.classList.add("hidden");
-        if (showAllJoinOutputs) {
-          addAllJoinOutputCards();
-        } else {
-          removeAllJoinOutputCards();
-        }
-      };
+    var pane = document.querySelector('.tab-pane[data-index="' + index + '"]');
+
+    function setAllCardsExpanded(expanded) {
+      Object.keys(currentNodesByType).forEach(function (nid) {
+        if (CARD_TYPES[currentNodesByType[nid].type]) userExpandedState[nid] = expanded;
+      });
+      clearHighlight(panel);
+      panel.classList.add("hidden");
     }
 
-    var pane = document.querySelector('.tab-pane[data-index="' + index + '"]');
+    pane.querySelectorAll(".expand-all-btn").forEach(function (btn) {
+      btn.onclick = function () {
+        setAllCardsExpanded(true);
+      };
+    });
+    pane.querySelectorAll(".collapse-all-btn").forEach(function (btn) {
+      btn.onclick = function () {
+        setAllCardsExpanded(false);
+      };
+    });
+
+    pane.querySelectorAll(".legend-toggle-btn").forEach(function (btn) {
+      var popover = btn.parentElement.querySelector(".legend-popover");
+      if (!popover) return;
+      btn.onclick = function (evt) {
+        evt.stopPropagation();
+        popover.classList.toggle("hidden");
+      };
+    });
 
     pane.querySelectorAll(".depth-select").forEach(function (sel) {
       sel.value = highlightDepth == null ? "all" : String(highlightDepth);
@@ -628,27 +647,8 @@
       };
     });
 
-    pane.querySelectorAll(".output-panel .side-panel-row").forEach(function (row) {
-      row.addEventListener("click", function () {
-        if (result.root_project_node_id) {
-          toggleColumnHighlight(result.root_project_node_id, row.dataset.column, panel);
-        }
-      });
-    });
-
-    pane.querySelectorAll(".input-tables-panel .side-panel-row").forEach(function (row) {
-      row.addEventListener("click", function () {
-        var table = row.dataset.table;
-        var nodeIds = result.graph.nodes
-          .filter(function (n) {
-            return n.type === "scan_table" && n.meta.table === table;
-          })
-          .map(function (n) {
-            return n.id;
-          });
-        toggleNodeSetHighlight(nodeIds, panel, "table:" + table, row);
-      });
-    });
+    renderInputTablesPanel(pane, result, panel);
+    renderOutputPanel(pane, result, panel);
 
     pane.querySelectorAll(".advice-tip.advice-clickable").forEach(function (tip) {
       tip.addEventListener("click", function () {
@@ -659,7 +659,7 @@
   }
 
   function showNodePanel(panel, title, detail, meta) {
-    panel.innerHTML =
+    detailBodyFor(panel).innerHTML =
       "<strong>" + escapeHtml(title) + "</strong>" +
       (detail ? "<div class='detail-text'>" + escapeHtml(detail) + "</div>" : "") +
       "<pre>" + escapeHtml(JSON.stringify(meta, null, 2)) + "</pre>";
@@ -674,6 +674,182 @@
     } else {
       lineageEdges.addClass("lineage-hidden");
     }
+  }
+
+  // ---------- input-tables / output side panels ----------
+  // Both panels render the same collapsible "table" representation: a header
+  // (name + alias chips) that expands to a column list. Input tables get the
+  // full schema.json column set (used columns first, brighter); output/CTE
+  // entries just get their SELECT list, in one alias-less "entry".
+
+  function schemaColumnsForNode(node) {
+    var used = {};
+    (node.meta.used_columns || []).forEach(function (c) {
+      used[c] = true;
+    });
+    var all = node.meta.columns; // null when schema.json doesn't know this table
+    if (all == null) {
+      return Object.keys(used)
+        .sort()
+        .map(function (c) {
+          return { col: c, bright: true };
+        });
+    }
+    var usedList = all.filter(function (c) { return used[c]; }).sort();
+    var unusedList = all.filter(function (c) { return !used[c]; }).sort();
+    return usedList
+      .map(function (c) { return { col: c, bright: true }; })
+      .concat(unusedList.map(function (c) { return { col: c, bright: false }; }));
+  }
+
+  function outputColumnsForNode(node) {
+    return (node.meta.kept_columns || []).map(function (c) {
+      return { col: c, bright: false };
+    });
+  }
+
+  function buildInputTableGroups(result) {
+    var byTable = {};
+    var order = [];
+    result.graph.nodes.forEach(function (n) {
+      if (n.type !== "scan_table") return;
+      if (!byTable[n.meta.table]) {
+        byTable[n.meta.table] = [];
+        order.push(n.meta.table);
+      }
+      byTable[n.meta.table].push(n);
+    });
+    order.sort();
+    return order.map(function (table) {
+      var nodes = byTable[table].slice().sort(function (a, b) {
+        return a.meta.alias < b.meta.alias ? -1 : a.meta.alias > b.meta.alias ? 1 : 0;
+      });
+      return {
+        key: "table:" + table,
+        label: table,
+        entries: nodes.map(function (n) {
+          return { alias: n.meta.alias, node: n, columns: schemaColumnsForNode(n) };
+        }),
+      };
+    });
+  }
+
+  function buildOutputGroups(result) {
+    var containerByScope = {};
+    result.graph.nodes.forEach(function (n) {
+      if (n.type === "scope_container") containerByScope[n.scope_id] = n;
+    });
+    var rootGroups = [];
+    var cteGroups = [];
+    result.graph.nodes.forEach(function (n) {
+      if (n.type !== "project") return;
+      var c = containerByScope[n.scope_id];
+      if (!c) return;
+      var entry = {
+        key: "output:" + n.id,
+        label: c.meta.scope_kind === "root" ? "Final Output" : c.meta.scope_name || "CTE",
+        entries: [{ alias: null, node: n, columns: outputColumnsForNode(n) }],
+      };
+      if (c.meta.scope_kind === "root") rootGroups.push(entry);
+      else if (c.meta.scope_kind === "cte") cteGroups.push(entry);
+    });
+    return rootGroups.concat(cteGroups);
+  }
+
+  function fillColumnRows(container, node, columns, panel) {
+    container.innerHTML = "";
+    columns.forEach(function (c) {
+      var row = document.createElement("div");
+      row.className = "table-column-row" + (c.bright ? " used" : "");
+      row.textContent = c.col;
+      row.addEventListener("click", function (evt) {
+        evt.stopPropagation();
+        toggleColumnHighlight(node.id, c.col, panel);
+      });
+      container.appendChild(row);
+    });
+  }
+
+  function buildTableEntry(group, panel) {
+    var multiAlias = group.entries.length > 1;
+    if (multiAlias && !tableEntryActiveAlias[group.key]) {
+      tableEntryActiveAlias[group.key] = group.entries[0].alias;
+    }
+    var activeEntry = multiAlias
+      ? group.entries.filter(function (e) { return e.alias === tableEntryActiveAlias[group.key]; })[0] || group.entries[0]
+      : group.entries[0];
+    var expanded = !!tableEntryExpanded[group.key];
+
+    var wrap = document.createElement("div");
+    wrap.className = "table-entry" + (expanded ? " expanded" : "");
+
+    var header = document.createElement("div");
+    header.className = "table-entry-header";
+    var caret = document.createElement("span");
+    caret.className = "table-entry-caret";
+    caret.textContent = "▸";
+    var nameEl = document.createElement("span");
+    nameEl.className = "table-entry-name";
+    nameEl.textContent = group.label;
+    header.appendChild(caret);
+    header.appendChild(nameEl);
+    wrap.appendChild(header);
+
+    if (group.entries[0].alias) {
+      var aliasRow = document.createElement("div");
+      aliasRow.className = "table-entry-aliases";
+      group.entries.forEach(function (e) {
+        var chip = document.createElement("span");
+        chip.className = "alias-chip" + (e === activeEntry ? " active" : "");
+        chip.textContent = e.alias;
+        if (multiAlias) {
+          chip.addEventListener("click", function (evt) {
+            evt.stopPropagation();
+            tableEntryActiveAlias[group.key] = e.alias;
+            wrap.replaceWith(buildTableEntry(group, panel));
+          });
+        }
+        aliasRow.appendChild(chip);
+      });
+      wrap.appendChild(aliasRow);
+    }
+
+    var columnsEl = document.createElement("div");
+    columnsEl.className = "table-columns" + (expanded ? "" : " hidden");
+    fillColumnRows(columnsEl, activeEntry.node, activeEntry.columns, panel);
+    wrap.appendChild(columnsEl);
+
+    header.addEventListener("click", function () {
+      tableEntryExpanded[group.key] = !tableEntryExpanded[group.key];
+      wrap.classList.toggle("expanded", tableEntryExpanded[group.key]);
+      columnsEl.classList.toggle("hidden", !tableEntryExpanded[group.key]);
+      var nodeIds = group.entries.map(function (e) { return e.node.id; });
+      if (nodeIds.length > 1) {
+        toggleNodeSetHighlight(nodeIds, panel, group.key, header);
+      } else {
+        toggleColumnHighlight(nodeIds[0], null, panel);
+      }
+    });
+
+    return wrap;
+  }
+
+  function renderInputTablesPanel(pane, result, panel) {
+    var container = pane.querySelector(".input-tables-panel .table-list");
+    if (!container) return;
+    container.innerHTML = "";
+    buildInputTableGroups(result).forEach(function (group) {
+      container.appendChild(buildTableEntry(group, panel));
+    });
+  }
+
+  function renderOutputPanel(pane, result, panel) {
+    var container = pane.querySelector(".output-panel .table-list");
+    if (!container) return;
+    container.innerHTML = "";
+    buildOutputGroups(result).forEach(function (group) {
+      container.appendChild(buildTableEntry(group, panel));
+    });
   }
 
   // ---------- column-relationship highlighting ----------
@@ -789,6 +965,13 @@
       n.removeClass("dimmed");
       n.data("hlColor", HL_COLORS.origin.bg);
       n.addClass("col-hl");
+      if (n.data("rowLayout")) {
+        var srcNode = currentNodesByType[nid];
+        if (srcNode) {
+          lineageForcedExpand[nid] = true;
+          renderCardNode(n, srcNode, null);
+        }
+      }
       var p = n.parent();
       while (p && p.length) {
         p.removeClass("dimmed");
@@ -799,189 +982,11 @@
       });
     });
     renderSqlHighlight(sqlSnippets);
-    document.querySelectorAll(".advice-tip.active, .side-panel-row.active").forEach(function (x) {
+    document.querySelectorAll(".advice-tip.active, .side-panel-row.active, .table-entry-header.active").forEach(function (x) {
       x.classList.remove("active");
     });
     if (el) el.classList.add("active");
     activeHighlight = { type: "set", key: key };
-  }
-
-  // walk backward through pipeline/join_source edges from a join node to find
-  // every scan_table/scan_cte/scan_subquery feeding it -- for a multi-join chain
-  // this includes every table joined up to and including the clicked join, not
-  // just its two immediate inputs.
-  function joinAncestorScans(joinNodeId) {
-    var visited = {};
-    var queue = [joinNodeId];
-    var scans = [];
-    while (queue.length) {
-      var cur = queue.shift();
-      currentStructuralEdges.forEach(function (e) {
-        if (e.target !== cur || visited[e.source]) return;
-        visited[e.source] = true;
-        var n = currentNodesByType[e.source];
-        if (!n) return;
-        if (n.type === "scan_table" || n.type === "scan_cte" || n.type === "scan_subquery") {
-          scans.push(n);
-        } else {
-          queue.push(e.source);
-        }
-      });
-    }
-    return scans;
-  }
-
-  // Builds the (node, edge) Cytoscape element definitions for a join's virtual
-  // "output" card -- the union of every ancestor scan table's columns, alias-
-  // prefixed. Pure: does not touch currentCy. Returns null if the join has no
-  // traceable scan ancestors.
-  function buildJoinOutputElements(joinNodeId) {
-    var scans = joinAncestorScans(joinNodeId);
-    if (!scans.length) return null;
-
-    var sourceMap = {};
-    var virtualColumns = [];
-    var virtualTypes = {};
-    var virtualJoinKeys = [];
-    scans.forEach(function (n) {
-      (n.meta.columns || []).forEach(function (c) {
-        var label = n.meta.alias + "." + c;
-        virtualColumns.push(label);
-        sourceMap[label] = { nodeId: n.id, column: c };
-        if (n.meta.column_types && n.meta.column_types[c]) virtualTypes[label] = n.meta.column_types[c];
-        if ((n.meta.join_key_columns || []).indexOf(c) !== -1) virtualJoinKeys.push(label);
-      });
-    });
-
-    var virtualNode = {
-      type: "join_output",
-      meta: { columns: virtualColumns, column_types: virtualTypes, join_key_columns: virtualJoinKeys },
-    };
-    var layout = computeCardLayout(virtualNode);
-    var cardId = "join_output:" + joinNodeId;
-    var aliasList = scans.map(function (n) { return n.meta.alias; }).join(", ");
-
-    return {
-      cardId: cardId,
-      scans: scans,
-      nodeDef: {
-        data: {
-          id: cardId,
-          label: "Join output (" + aliasList + ")",
-          displayLabel: "",
-          type: "join_output",
-          meta: virtualNode.meta,
-          cardWidth: layout.width,
-          cardHeight: layout.height,
-          cardImage: buildCardSvg(virtualNode, layout, null),
-          rowLayout: layout.rows,
-          sourceMap: sourceMap,
-          joinSourceId: joinNodeId,
-        },
-      },
-      edgeDef: {
-        data: { id: "e-" + cardId, source: joinNodeId, target: cardId, type: "join_output_link" },
-      },
-    };
-  }
-
-  function toggleJoinOutputView(joinNodeId, panel) {
-    if (activeJoinNodeId === joinNodeId) {
-      clearHighlight(panel);
-      removeJoinView();
-      panel.classList.add("hidden");
-      return;
-    }
-    highlightJoinOutputView(joinNodeId, panel);
-  }
-
-  function highlightJoinOutputView(joinNodeId, panel) {
-    clearHighlight(panel);
-    removeJoinView();
-    if (!currentCy) return;
-    var joinNode = currentCy.getElementById(joinNodeId);
-    if (joinNode.empty()) return;
-    var built = buildJoinOutputElements(joinNodeId);
-    if (!built) return;
-
-    currentCy.elements().addClass("dimmed");
-    joinNode.removeClass("dimmed");
-    joinNode.data("hlColor", HL_COLORS.origin.bg);
-    joinNode.addClass("col-hl");
-
-    var sqlSnippets = [];
-    built.scans.forEach(function (n) {
-      var cyNode = currentCy.getElementById(n.id);
-      if (!cyNode.empty()) {
-        cyNode.removeClass("dimmed");
-        cyNode.data("hlColor", HL_COLORS.upstream.bg);
-        cyNode.addClass("col-hl");
-        var srcLayout = computeCardLayout(n);
-        var hits = (n.meta.columns || []).map(function (c) {
-          return { col: c, category: "upstream", level: 1 };
-        });
-        cyNode.data("cardImage", buildCardSvg(n, srcLayout, hits));
-        var p = cyNode.parent();
-        while (p && p.length) {
-          p.removeClass("dimmed");
-          p = p.parent();
-        }
-      }
-      sqlSnippetsFor(n.id, null).forEach(function (s) {
-        sqlSnippets.push({ text: s.text, boundary: s.boundary, category: "upstream", level: 1 });
-      });
-    });
-
-    var joinPos = joinNode.position();
-    currentCy.add(built.nodeDef);
-    currentCy.getElementById(built.cardId).position({ x: joinPos.x + built.nodeDef.data.cardWidth / 2 + 220, y: joinPos.y });
-    currentCy.getElementById(built.cardId).addClass("col-hl").data("hlColor", HL_COLORS.origin.bg);
-    currentCy.add({
-      data: { id: "hl-join-out", source: joinNodeId, target: built.cardId, type: "highlight", hlColor: HL_COLORS.origin.bg },
-      classes: "highlight-edge",
-    });
-    // newly-added elements don't get their data()-mapped style (background-image,
-    // border-color) applied until a style recalculation is forced.
-    currentCy.style().update();
-
-    renderSqlHighlight(sqlSnippets);
-    activeHighlight = { type: "join", joinId: joinNodeId };
-    activeJoinNodeId = joinNodeId;
-    var joinInfo = currentNodesByType[joinNodeId];
-    showNodePanel(panel, joinInfo.label, joinInfo.detail, joinInfo.meta);
-  }
-
-  function addAllJoinOutputCards() {
-    if (!currentCy) return;
-    currentCy.nodes('[type = "join"]').forEach(function (joinNode) {
-      var built = buildJoinOutputElements(joinNode.id());
-      if (!built) return;
-      currentCy.getElementById(built.cardId).remove();
-      currentCy.add(built.nodeDef);
-      currentCy.add(built.edgeDef);
-    });
-    currentCy.style().update();
-    var layoutName = typeof cytoscapeDagre !== "undefined" ? "dagre" : "breadthfirst";
-    currentCy
-      .layout(
-        layoutName === "dagre"
-          ? { name: "dagre", rankDir: "LR", nodeSep: 70, rankSep: 160, edgeSep: 35, ranker: "network-simplex", fit: true, padding: 30 }
-          : { name: "breadthfirst", directed: true, spacingFactor: 1.4, padding: 30 }
-      )
-      .run();
-  }
-
-  function removeAllJoinOutputCards() {
-    if (!currentCy) return;
-    currentCy.nodes('[type = "join_output"]').remove();
-    var layoutName = typeof cytoscapeDagre !== "undefined" ? "dagre" : "breadthfirst";
-    currentCy
-      .layout(
-        layoutName === "dagre"
-          ? { name: "dagre", rankDir: "LR", nodeSep: 70, rankSep: 160, edgeSep: 35, ranker: "network-simplex", fit: true, padding: 30 }
-          : { name: "breadthfirst", directed: true, spacingFactor: 1.4, padding: 30 }
-      )
-      .run();
   }
 
   function highlightColumn(nodeId, col, panel) {
@@ -1047,8 +1052,10 @@
       });
       if (n.data("rowLayout")) {
         var srcNode = currentNodesByType[nid];
-        var layout = computeCardLayout(srcNode);
-        n.data("cardImage", buildCardSvg(srcNode, layout, cols));
+        if (srcNode) {
+          lineageForcedExpand[nid] = true;
+          renderCardNode(n, srcNode, cols);
+        }
       }
       var p = n.parent();
       while (p && p.length) {
@@ -1097,7 +1104,7 @@
       var otherCol = otherIsA ? l.column_b : l.column_a;
       return (KIND_LABEL[l.kind] || l.kind) + ": " + nodeLabel(otherNode) + (otherCol ? "." + otherCol : "");
     });
-    panel.innerHTML =
+    detailBodyFor(panel).innerHTML =
       "<strong>" + escapeHtml(title) + "</strong>" +
       (lines.length
         ? "<ul class='rel-list'>" + lines.map(function (l) { return "<li>" + escapeHtml(l) + "</li>"; }).join("") + "</ul>"
@@ -1111,35 +1118,25 @@
     return n.label.split("\n")[0];
   }
 
-  // clearHighlight resets the highlight overlay (dimming, colors, SQL marks) but
-  // deliberately leaves the virtual join-output card in place if one is open --
-  // it's called at the start of every highlight action, including clicking a
-  // column inside that same card, and removing it there would make the card
-  // vanish the instant you tried to explore it. Only removeJoinView() (called on
-  // background click / re-clicking the join / opening a different join) removes it.
+  // clearHighlight resets the highlight overlay: dimming, colors, SQL marks, and
+  // (via lineageForcedExpand = {}) any card that was auto-expanded to show a
+  // touched column. Called at the start of every highlight action.
   function clearHighlight(panel) {
     if (!currentCy) return;
     currentCy.elements().removeClass("dimmed col-hl");
     currentCy.edges(".highlight-edge").remove();
+    lineageForcedExpand = {};
     currentCy.nodes().forEach(function (n) {
-      if (n.data("rowLayout")) {
-        var srcNode = n.data("type") === "join_output" ? { type: "join_output", meta: n.data("meta") } : currentNodesByType[n.id()];
-        if (!srcNode) return;
-        var layout = computeCardLayout(srcNode);
-        n.data("cardImage", buildCardSvg(srcNode, layout, null));
-      }
+      if (!n.data("rowLayout")) return;
+      var srcNode = currentNodesByType[n.id()];
+      if (!srcNode) return;
+      renderCardNode(n, srcNode, null);
     });
     activeHighlight = null;
     clearSqlHighlight();
-    document.querySelectorAll(".advice-tip.active, .side-panel-row.active").forEach(function (x) {
+    document.querySelectorAll(".advice-tip.active, .side-panel-row.active, .table-entry-header.active").forEach(function (x) {
       x.classList.remove("active");
     });
-  }
-
-  function removeJoinView() {
-    if (!currentCy || activeJoinNodeId == null) return;
-    currentCy.getElementById("join_output:" + activeJoinNodeId).remove();
-    activeJoinNodeId = null;
   }
 
   // ---------- SQL text highlighting ----------
@@ -1250,6 +1247,13 @@
         other.value = sel.value;
       });
       renderStatement(currentTabIndex());
+    });
+  });
+
+  document.addEventListener("click", function (evt) {
+    document.querySelectorAll(".legend-popover:not(.hidden)").forEach(function (popover) {
+      var btn = popover.parentElement.querySelector(".legend-toggle-btn");
+      if (!popover.contains(evt.target) && evt.target !== btn) popover.classList.add("hidden");
     });
   });
 

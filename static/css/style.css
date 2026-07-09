@@ -211,18 +211,7 @@ select {
 }
 
 .node-detail-panel {
-  position: absolute;
-  bottom: 16px;
-  left: 16px;
-  max-width: 360px;
-  max-height: 40%;
-  overflow: auto;
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
-  border-radius: 10px;
-  padding: 0.75rem 1rem;
   font-size: 0.8rem;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 
 .node-detail-panel.hidden {
@@ -260,6 +249,20 @@ select {
   font-size: 0.85rem;
   color: var(--text-secondary);
   font-weight: 500;
+}
+
+.btn-small {
+  background: var(--panel-bg);
+  color: var(--text-secondary);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.btn-small:hover {
+  background: var(--theme-surface-tonal-a20);
 }
 
 .legend {
@@ -315,14 +318,47 @@ select {
   margin-bottom: 1rem;
 }
 
-.cy-container {
+.graph-canvas-wrap {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  height: 72vh;
+  height: 70vh;
   min-height: 480px;
+}
+
+.cy-container {
+  width: 100%;
+  height: 100%;
   background: var(--cy-bg);
   border: 1px solid var(--panel-border);
   border-radius: 12px;
+}
+
+.legend-overlay {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 10;
+}
+
+.legend-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: max-content;
+  max-width: min(420px, 80vw);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.legend-popover.hidden {
+  display: none;
 }
 
 .side-panel {
@@ -365,9 +401,118 @@ select {
   background: var(--theme-surface-tonal-a20);
 }
 
+.table-list {
+  padding: 0;
+}
+
+.table-entry {
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.table-entry:last-child {
+  border-bottom: none;
+}
+
+.table-entry-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  cursor: pointer;
+}
+
+.table-entry-header:hover {
+  background: var(--theme-surface-tonal-a20);
+}
+
+.table-entry-caret {
+  color: var(--text-secondary);
+  font-size: 0.65rem;
+  flex: 0 0 auto;
+  transition: transform 0.1s ease;
+}
+
+.table-entry.expanded .table-entry-caret {
+  transform: rotate(90deg);
+}
+
+.table-entry-name {
+  font-weight: 600;
+  font-size: 0.82rem;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  color: var(--text-primary);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-entry-aliases {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  padding: 0 0.6rem 0.5rem;
+}
+
+.alias-chip {
+  font-size: 0.7rem;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.alias-chip:hover {
+  background: var(--theme-surface-tonal-a20);
+}
+
+.alias-chip.active {
+  background: var(--theme-primary-a0);
+  border-color: var(--theme-primary-a0);
+  color: white;
+}
+
+.table-columns {
+  max-height: 500px;
+  overflow-y: auto;
+  padding-bottom: 0.3rem;
+}
+
+.table-columns.hidden {
+  display: none;
+}
+
+.table-column-row {
+  padding: 0.25rem 0.6rem 0.25rem 1.3rem;
+  font-size: 0.78rem;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.table-column-row:hover {
+  background: var(--theme-surface-tonal-a20);
+}
+
+.table-column-row.used {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sql-row {
+  display: flex;
+  gap: 1rem;
+  align-items: stretch;
+}
+
 .sql-panel-full {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   border-radius: 12px;
@@ -393,7 +538,8 @@ select {
 }
 
 @media (max-width: 1100px) {
-  .graph-layout {
+  .graph-layout,
+  .sql-row {
     flex-direction: column;
   }
   .side-panel {
@@ -454,11 +600,13 @@ select {
 }
 
 .advice-tip.active,
-.side-panel-row.active {
+.side-panel-row.active,
+.table-entry-header.active {
   outline: 2px solid var(--theme-primary-a0);
 }
 
-.side-panel-row.active {
+.side-panel-row.active,
+.table-entry-header.active {
   background: var(--theme-surface-tonal-a20);
 }
 

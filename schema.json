@@ -1,13 +1,280 @@
 {
-  "drivers": {"driverId": "INTEGER", "driverRef": "VARCHAR", "forename": "VARCHAR", "surname": "VARCHAR", "dob": "DATE", "nationality": "VARCHAR"},
-  "constructors": {"constructorId": "INTEGER", "constructorRef": "VARCHAR", "name": "VARCHAR", "nationality": "VARCHAR"},
-  "races": {"raceId": "INTEGER", "year": "INTEGER", "round": "INTEGER", "circuitId": "INTEGER", "name": "VARCHAR", "date": "DATE"},
-  "results": {"resultId": "INTEGER", "raceId": "INTEGER", "driverId": "INTEGER", "constructorId": "INTEGER", "grid": "INTEGER", "position": "INTEGER", "points": "DECIMAL", "statusId": "INTEGER"},
-  "qualifying": {"qualifyId": "INTEGER", "raceId": "INTEGER", "driverId": "INTEGER", "constructorId": "INTEGER", "position": "INTEGER", "q1": "VARCHAR", "q2": "VARCHAR", "q3": "VARCHAR"},
-  "laps": {"raceId": "INTEGER", "driverId": "INTEGER", "lap": "INTEGER", "position": "INTEGER", "time": "VARCHAR", "milliseconds": "INTEGER"},
-  "pit_stops": {"raceId": "INTEGER", "driverId": "INTEGER", "stop": "INTEGER", "lap": "INTEGER", "time": "VARCHAR", "duration": "VARCHAR", "milliseconds": "INTEGER"},
-  "driver_standings": {"driverStandingsId": "INTEGER", "raceId": "INTEGER", "driverId": "INTEGER", "points": "DECIMAL", "position": "INTEGER", "wins": "INTEGER"},
-  "constructor_standings": {"constructorStandingsId": "INTEGER", "raceId": "INTEGER", "constructorId": "INTEGER", "points": "DECIMAL", "position": "INTEGER", "wins": "INTEGER"},
-  "status": {"statusId": "INTEGER", "status": "VARCHAR"},
-  "circuits": {"circuitId": "INTEGER", "circuitRef": "VARCHAR", "name": "VARCHAR", "location": "VARCHAR", "country": "VARCHAR"}
+  "drivers": [
+    {
+      "name": "driverId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "driverRef",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "forename",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "surname",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "dob",
+      "type": "DATE"
+    },
+    {
+      "name": "nationality",
+      "type": "VARCHAR"
+    }
+  ],
+  "constructors": [
+    {
+      "name": "constructorId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "constructorRef",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "name",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "nationality",
+      "type": "VARCHAR"
+    }
+  ],
+  "races": [
+    {
+      "name": "raceId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "year",
+      "type": "INTEGER"
+    },
+    {
+      "name": "round",
+      "type": "INTEGER"
+    },
+    {
+      "name": "circuitId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "name",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "date",
+      "type": "DATE"
+    }
+  ],
+  "results": [
+    {
+      "name": "resultId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "raceId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "driverId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "constructorId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "grid",
+      "type": "INTEGER"
+    },
+    {
+      "name": "position",
+      "type": "INTEGER"
+    },
+    {
+      "name": "points",
+      "type": "DECIMAL"
+    },
+    {
+      "name": "statusId",
+      "type": "INTEGER"
+    }
+  ],
+  "qualifying": [
+    {
+      "name": "qualifyId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "raceId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "driverId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "constructorId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "position",
+      "type": "INTEGER"
+    },
+    {
+      "name": "q1",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "q2",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "q3",
+      "type": "VARCHAR"
+    }
+  ],
+  "laps": [
+    {
+      "name": "raceId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "driverId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "lap",
+      "type": "INTEGER"
+    },
+    {
+      "name": "position",
+      "type": "INTEGER"
+    },
+    {
+      "name": "time",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "milliseconds",
+      "type": "INTEGER"
+    }
+  ],
+  "pit_stops": [
+    {
+      "name": "raceId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "driverId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "stop",
+      "type": "INTEGER"
+    },
+    {
+      "name": "lap",
+      "type": "INTEGER"
+    },
+    {
+      "name": "time",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "duration",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "milliseconds",
+      "type": "INTEGER"
+    }
+  ],
+  "driver_standings": [
+    {
+      "name": "driverStandingsId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "raceId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "driverId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "points",
+      "type": "DECIMAL"
+    },
+    {
+      "name": "position",
+      "type": "INTEGER"
+    },
+    {
+      "name": "wins",
+      "type": "INTEGER"
+    }
+  ],
+  "constructor_standings": [
+    {
+      "name": "constructorStandingsId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "raceId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "constructorId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "points",
+      "type": "DECIMAL"
+    },
+    {
+      "name": "position",
+      "type": "INTEGER"
+    },
+    {
+      "name": "wins",
+      "type": "INTEGER"
+    }
+  ],
+  "status": [
+    {
+      "name": "statusId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "status",
+      "type": "VARCHAR"
+    }
+  ],
+  "circuits": [
+    {
+      "name": "circuitId",
+      "type": "INTEGER"
+    },
+    {
+      "name": "circuitRef",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "name",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "location",
+      "type": "VARCHAR"
+    },
+    {
+      "name": "country",
+      "type": "VARCHAR"
+    }
+  ]
 }
