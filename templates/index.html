@@ -55,7 +55,7 @@
       <div class="field">
         <label for="schema_file">Schema (optional override)</label>
         <input type="file" id="schema_file" name="schema_file" accept=".json">
-        <p class="hint">A schema.json ({"table": {"col": "type"}}) resolves SELECT * and enables column lineage. The project's default schema.json is used if none is uploaded.</p>
+        <p class="hint">A schema.json ({"table": [{"name": "col", "type": "type"}]}) resolves SELECT * and enables column lineage. The project's default schema.json is used if none is uploaded.</p>
       </div>
 
       <button type="submit" class="btn-primary">Analyze</button>
