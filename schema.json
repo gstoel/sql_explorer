@@ -1,0 +1,13 @@
+{
+  "drivers": {"driverId": "INTEGER", "driverRef": "VARCHAR", "forename": "VARCHAR", "surname": "VARCHAR", "dob": "DATE", "nationality": "VARCHAR"},
+  "constructors": {"constructorId": "INTEGER", "constructorRef": "VARCHAR", "name": "VARCHAR", "nationality": "VARCHAR"},
+  "races": {"raceId": "INTEGER", "year": "INTEGER", "round": "INTEGER", "circuitId": "INTEGER", "name": "VARCHAR", "date": "DATE"},
+  "results": {"resultId": "INTEGER", "raceId": "INTEGER", "driverId": "INTEGER", "constructorId": "INTEGER", "grid": "INTEGER", "position": "INTEGER", "points": "DECIMAL", "statusId": "INTEGER"},
+  "qualifying": {"qualifyId": "INTEGER", "raceId": "INTEGER", "driverId": "INTEGER", "constructorId": "INTEGER", "position": "INTEGER", "q1": "VARCHAR", "q2": "VARCHAR", "q3": "VARCHAR"},
+  "laps": {"raceId": "INTEGER", "driverId": "INTEGER", "lap": "INTEGER", "position": "INTEGER", "time": "VARCHAR", "milliseconds": "INTEGER"},
+  "pit_stops": {"raceId": "INTEGER", "driverId": "INTEGER", "stop": "INTEGER", "lap": "INTEGER", "time": "VARCHAR", "duration": "VARCHAR", "milliseconds": "INTEGER"},
+  "driver_standings": {"driverStandingsId": "INTEGER", "raceId": "INTEGER", "driverId": "INTEGER", "points": "DECIMAL", "position": "INTEGER", "wins": "INTEGER"},
+  "constructor_standings": {"constructorStandingsId": "INTEGER", "raceId": "INTEGER", "constructorId": "INTEGER", "points": "DECIMAL", "position": "INTEGER", "wins": "INTEGER"},
+  "status": {"statusId": "INTEGER", "status": "VARCHAR"},
+  "circuits": {"circuitId": "INTEGER", "circuitRef": "VARCHAR", "name": "VARCHAR", "location": "VARCHAR", "country": "VARCHAR"}
+}

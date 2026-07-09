@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQL Reverse Engineer &mdash; Results</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="page-header">
+    <h1><a href="{{ url_for('index') }}" class="home-link">SQL Reverse Engineer</a></h1>
+    {% if not schema_loaded %}
+      <div class="banner banner-warning">No schema loaded &mdash; SELECT * won't expand and column lists may be incomplete.</div>
+    {% endif %}
+  </header>
+
+  <main class="container container-wide">
+    <div class="tabs" id="tabs">
+      {% for r in results %}
+        <button class="tab-btn{% if loop.first %} active{% endif %}" data-index="{{ r.index }}" type="button">
+          Statement {{ r.index + 1 }}: {{ r.label }}
+        </button>
+      {% endfor %}
+    </div>
+
+    {% for r in results %}
+      <div class="tab-pane{% if not loop.first %} hidden{% endif %}" data-index="{{ r.index }}">
+        {% for w in r.warnings %}
+          <div class="banner banner-warning">{{ w }}</div>
+        {% endfor %}
+
+        {% if r.advice %}
+          <div class="advice-panel">
+            {% for tip in r.advice %}
+              <div class="advice-tip advice-{{ tip.severity }}{% if tip.node_ids %} advice-clickable{% endif %}"
+                   {% if tip.node_ids %}data-node-ids='{{ tip.node_ids | tojson }}'{% endif %}>
+                {{ tip.message }}
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        {% if r.statement_type == "select" %}
+          <div class="graph-toolbar">
+            <label class="toggle">
+              <input type="checkbox" class="lineage-toggle" checked>
+              Show column lineage
+            </label>
+            <label class="toggle" title="When on, every join's combined output columns are shown permanently as their own table. When off, click a join to show/hide it on demand.">
+              <input type="checkbox" class="join-outputs-toggle">
+              Show join outputs
+            </label>
+            <label class="toggle">
+              View:
+              <select class="view-mode-select">
+                <option value="detailed">Detailed (operation nodes)</option>
+                <option value="simplified">Simplified (tables + labeled edges)</option>
+              </select>
+            </label>
+            <label class="toggle">
+              Highlight depth:
+              <select class="depth-select">
+                <option value="1">1 level</option>
+                <option value="2">2 levels</option>
+                <option value="3" selected>3 levels</option>
+                <option value="5">5 levels</option>
+                <option value="all">All levels</option>
+              </select>
+            </label>
+          </div>
+          <div class="graph-toolbar">
+            <div class="legend">
+              <span class="legend-item" title="This operation can reduce the number of rows: WHERE, GROUP BY, HAVING, DISTINCT, LIMIT, or a deduplicating set operation."><span class="legend-swatch legend-row-reducing"></span>Row-reducing</span>
+              <span class="legend-item" title="This SELECT narrows the columns compared to what's available from its sources."><span class="legend-swatch legend-column-reducing"></span>Column-reducing</span>
+              <span class="legend-item" title="Combines rows from two sources based on a condition."><span class="legend-swatch legend-join"></span>Join</span>
+              <span class="legend-item" title="A table, CTE, or subquery being read from."><span class="legend-swatch legend-scan"></span>Scan</span>
+              <span class="legend-item" title="This column is used as a join condition key.">⚯ join key</span>
+            </div>
+          </div>
+          <div class="graph-toolbar">
+            <div class="legend">
+              <span class="legend-item" title="The main left-to-right data flow between steps."><span class="legend-line legend-line-pipeline"></span>Pipeline flow</span>
+              <span class="legend-item" title="A source feeding into a join."><span class="legend-line legend-line-join-source"></span>Join input</span>
+              <span class="legend-item" title="Connects a CTE or subquery's result to where it's used."><span class="legend-line legend-line-scope"></span>CTE / subquery link</span>
+              <span class="legend-item" title="Traces an output column back to the source column(s) it's computed from."><span class="legend-line legend-line-lineage"></span>Column lineage</span>
+            </div>
+          </div>
+          <div class="graph-toolbar">
+            <div class="legend">
+              <span class="legend-item" title="The column, table, or operator you clicked."><span class="legend-swatch legend-hl-origin"></span>Selected</span>
+              <span class="legend-item" title="Columns, tables, or expressions that feed into the selected item's value. Further hops away are shown in a darker shade."><span class="legend-swatch legend-hl-upstream"></span>Sources (feeds into it)</span>
+              <span class="legend-item" title="Columns, tables, or operations that read or depend on the selected item. Further hops away are shown in a darker shade."><span class="legend-swatch legend-hl-downstream"></span>Used by</span>
+              <span class="legend-item" title="The column(s) this one is equality-joined against."><span class="legend-swatch legend-hl-related"></span>Join partner</span>
+            </div>
+          </div>
+          <p class="hint">Click a column, table, or operator shape to highlight everything that feeds into it or uses it &mdash; both in the graph and in the SQL below.</p>
+          <div class="graph-layout">
+            <div class="side-panel input-tables-panel">
+              <div class="side-panel-label">Input tables</div>
+              <div class="side-panel-list">
+                {% for t in r.input_tables %}
+                  <div class="side-panel-row" data-table="{{ t.table }}">{{ t.table }}{% if t.aliases|length > 1 or t.aliases[0] != t.table %} ({{ t.aliases | join(", ") }}){% endif %}</div>
+                {% endfor %}
+              </div>
+            </div>
+            <div class="cy-container" data-index="{{ r.index }}"></div>
+            <div class="side-panel output-panel">
+              <div class="side-panel-label">Output columns</div>
+              <div class="side-panel-list">
+                {% for col in r.output_columns %}
+                  <div class="side-panel-row" data-column="{{ col }}">{{ col }}</div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+          <div class="sql-panel-full" data-root-project="{{ r.root_project_node_id }}">
+            <div class="sql-panel-label">SQL</div>
+            <pre class="sql-display" data-index="{{ r.index }}">{{ r.sql_display }}</pre>
+          </div>
+        {% else %}
+          <div class="placeholder-card">
+            <p class="placeholder-label">
+              {% if r.statement_type == "ddl_placeholder" %}Not a SELECT-shaped statement{% else %}Could not be analyzed{% endif %}
+            </p>
+            <pre>{{ r.sql }}</pre>
+          </div>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </main>
+
+  <script type="application/json" id="analysis-data">{{ results_json | safe }}</script>
+  <script src="{{ url_for('static', filename='js/cytoscape.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/dagre.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/cytoscape-dagre.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/graph.js') }}"></script>
+</body>
+</html>

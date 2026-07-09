@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQL Reverse Engineer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="page-header">
+    <h1>SQL Reverse Engineer</h1>
+    <p class="subtitle">Paste SQL (or upload a .sql file) to visualize tables, joins, filters, aggregations, and column lineage as a flow graph.</p>
+  </header>
+
+  <main class="container">
+    {% if error %}
+      <div class="banner banner-danger">{{ error }}</div>
+    {% endif %}
+
+    <form action="{{ url_for('analyze') }}" method="post" enctype="multipart/form-data" class="analyze-form">
+      <div class="field">
+        <label for="sample_query">Try an example (F1 / Ergast schema)</label>
+        <select id="sample_query">
+          <option value="">Choose an example&hellip;</option>
+          <option value="where_group">Wins per driver in 2023 (WHERE + GROUP BY)</option>
+          <option value="join4">Race results with driver &amp; constructor names (4-table JOIN)</option>
+          <option value="star">All British drivers (SELECT *)</option>
+          <option value="cte">Constructor points per season, ranked (CTE)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="sql_text">SQL statement(s)</label>
+        <textarea id="sql_text" name="sql_text" rows="14" spellcheck="false"
+          placeholder="SELECT d.surname, COUNT(*) AS wins&#10;FROM results r&#10;JOIN drivers d ON d.driverId = r.driverId&#10;JOIN races ra ON ra.raceId = r.raceId&#10;WHERE ra.year = 2023 AND r.position = 1&#10;GROUP BY d.surname"></textarea>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label for="sql_file">...or upload a .sql file</label>
+          <input type="file" id="sql_file" name="sql_file" accept=".sql">
+          <p class="hint">If a file is chosen, it takes precedence over the pasted text.</p>
+        </div>
+
+        <div class="field">
+          <label for="dialect">SQL dialect</label>
+          <select id="dialect" name="dialect">
+            {% for d in dialects %}
+              <option value="{{ d }}">{{ d if d else "(generic)" }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="schema_file">Schema (optional override)</label>
+        <input type="file" id="schema_file" name="schema_file" accept=".json">
+        <p class="hint">A schema.json ({"table": {"col": "type"}}) resolves SELECT * and enables column lineage. The project's default schema.json is used if none is uploaded.</p>
+      </div>
+
+      <button type="submit" class="btn-primary">Analyze</button>
+    </form>
+  </main>
+
+  <script>
+    var SAMPLE_QUERIES = {
+      where_group: "SELECT d.surname, COUNT(*) AS wins\nFROM results r\nJOIN drivers d ON d.driverId = r.driverId\nJOIN races ra ON ra.raceId = r.raceId\nWHERE ra.year = 2023 AND r.position = 1\nGROUP BY d.surname",
+      join4: "SELECT ra.year, ra.name AS race_name, d.forename, d.surname, c.name AS constructor_name, r.position, r.points\nFROM results r\nJOIN races ra ON ra.raceId = r.raceId\nJOIN drivers d ON d.driverId = r.driverId\nJOIN constructors c ON c.constructorId = r.constructorId\nWHERE ra.year = 2023\nORDER BY ra.round, r.position",
+      star: "SELECT * FROM drivers WHERE nationality = 'British'",
+      cte: "WITH constructor_points AS (\n    SELECT ra.year, r.constructorId, SUM(r.points) AS total_points\n    FROM results r JOIN races ra ON ra.raceId = r.raceId\n    GROUP BY ra.year, r.constructorId\n)\nSELECT cp.year, c.name AS constructor_name, cp.total_points\nFROM constructor_points cp\nJOIN constructors c ON c.constructorId = cp.constructorId\nORDER BY cp.year, cp.total_points DESC"
+    };
+    document.getElementById("sample_query").addEventListener("change", function (e) {
+      var sql = SAMPLE_QUERIES[e.target.value];
+      if (sql) document.getElementById("sql_text").value = sql;
+    });
+  </script>
+</body>
+</html>
